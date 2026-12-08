@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Parlor Pack</title>
+<style>
+  :root { --bg:#1b1140; --bg2:#2d1b69; --accent:#ffd23f; --pink:#ff4f8b; --teal:#2ee6c5; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; font-family:"Trebuchet MS","Segoe UI",sans-serif; color:#fff;
+         background:radial-gradient(circle at 20% 0%, var(--bg2), var(--bg) 70%); padding:20px; }
+  .wrap { max-width:520px; margin:0 auto; text-align:center; }
+  .logo { font-size:30px; font-weight:900; color:var(--accent); transform:rotate(-2deg); margin:6px 0 16px; }
+  input[type=text] { width:100%; font:inherit; font-size:20px; padding:14px; border:0; border-radius:12px; margin:8px 0; text-align:center; }
+  input.code { text-transform:uppercase; letter-spacing:.3em; font-weight:bold; }
+  button { width:100%; font:inherit; font-size:20px; font-weight:bold; padding:15px; border:0; border-radius:14px; margin-top:10px;
+           background:var(--accent); color:#2a1a00; box-shadow:0 5px 0 #b8901c; }
+  button:active { transform:translateY(3px); box-shadow:0 2px 0 #b8901c; }
+  button:disabled { opacity:.4; }
+  button.opt { background:#ffffff22; color:#fff; box-shadow:0 5px 0 #0005; text-align:left; }
+  button.opt.sel { background:var(--teal); color:#063; }
+  button.opt:disabled { opacity:.35; }
+  button.ghost { background:#ffffff22; color:#fff; box-shadow:none; font-size:16px; padding:10px; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:8px 0; }
+  .pills button { width:auto; margin:0; padding:8px 14px; font-size:16px; border-radius:20px; background:#ffffff22; color:#fff; box-shadow:none; }
+  .pills button.sel { background:var(--pink); }
+  .prompt { font-size:23px; font-weight:bold; margin:10px 0 16px; line-height:1.25; }
+  .prompt b { color:var(--accent); }
+  .big { font-size:48px; font-weight:900; color:var(--accent); }
+  .card { background:#ffffff18; border-radius:16px; padding:16px; margin:12px 0; text-align:left; }
+  .card .angle { display:inline-block; background:var(--pink); border-radius:8px; padding:4px 10px; font-size:15px; font-weight:bold; margin-bottom:8px; }
+  .card .quote { font-size:22px; font-weight:bold; color:var(--accent); margin-bottom:6px; }
+  .card .locked { color:var(--teal); font-weight:bold; }
+  .role { font-size:34px; font-weight:900; margin:6px 0; }
+  .role.monster { color:var(--pink); } .role.human { color:var(--teal); }
+  .err { color:#ff9ab9; min-height:22px; margin:6px 0; }
+  .pos { color:var(--teal); } .zero { opacity:.6; }
+  .timer { font-size:30px; font-weight:bold; color:var(--teal); }
+  .name { opacity:.8; margin-bottom:6px; }
+  .small { font-size:15px; opacity:.8; margin-top:8px; }
+  #thread { background:#00000033; border-radius:14px; padding:10px; height:190px; overflow-y:auto; text-align:left; margin:8px 0; }
+  .msg { max-width:80%; padding:7px 12px; border-radius:14px; margin:5px 0; font-size:17px; word-wrap:break-word; }
+  .msg.in { background:#ffffff2a; }
+  .msg.out { background:var(--pink); margin-left:auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">PARLOR PACK</div>
+  <div id="view"></div>
+</div>
+<script>
+let code = null, pid = null, S = null, tick = null, err = '', sel = null, after = [];
+const drafts = {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const post = async (url, body) => (await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).json();
+
+/* ---------- join / connect ---------- */
+function showJoin() {
+  const qs = new URLSearchParams(location.search);
+  $('view').innerHTML = `<input type="text" class="code" id="code" maxlength="4" placeholder="ROOM CODE" value="${esc(qs.get('code') || '')}">
+    <input type="text" id="name" maxlength="12" placeholder="YOUR NAME">
+    <div class="err" id="err"></div><button id="join">JOIN</button>`;
+  $('join').onclick = async () => {
+    const r = await post('/api/join', { code:$('code').value, name:$('name').value });
+    if (r.error) { $('err').textContent = r.error; return; }
+    code = r.code; pid = r.id;
+    sessionStorage.setItem('parlor', JSON.stringify({ code, pid }));
+    connect();
+  };
+}
+function connect() {
+  const es = new EventSource(`/api/events/${code}/${pid}`);
+  es.onmessage = (e) => { S = JSON.parse(e.data); err = ''; render(); };
+  es.onerror = () => { if (es.readyState === 2) { sessionStorage.removeItem('parlor'); location.reload(); } };
+}
+
+/* ---------- actions ---------- */
+async function act(body, fieldId) {
+  const r = await post('/api/act', { code, id:pid, ...body });
+  if (r.error) { err = r.error; render(); } else { err = ''; if (fieldId) delete drafts[fieldId]; }
+}
+const field = (id, ph, max) => `<input type="text" id="${id}" maxlength="${max}" placeholder="${esc(ph)}" autocomplete="off">`;
+// Wire a text field + button pair: Enter or click sends the typed text.
+function textSubmit(fieldId, btnId, makeBody) {
+  after.push(() => {
+    const send = () => act(makeBody($(fieldId).value), fieldId);
+    $(btnId).onclick = send;
+    $(fieldId).onkeydown = (e) => { if (e.key === 'Enter') send(); };
+  });
+}
+function optionButtons(items, onPick, picked) {
+  after.push(() => document.querySelectorAll('button.opt').forEach((b) => (b.onclick = () => onPick(b.dataset.v))));
+  return items.map((it) => `<button class="opt ${picked === it.v ? 'sel' : ''}" data-v="${esc(it.v)}" ${it.disabled ? 'disabled' : ''}>${esc(it.label)}</button>`).join('');
+}
+const errHtml = () => `<div class="err">${esc(err)}</div>`;
+const wait = (title, sub) => `<div class="prompt">${title}</div><div>${sub || 'Waiting for the others...'}</div>`;
+const timerHtml = () => (S.deadline ? '<div class="timer" id="timer"></div>' : '');
+const blank = (p) => esc(p).replace('___', '<b>_____</b>');
+
+/* ---------- Bluffsy ---------- */
+function bluffsyScreen() {
+  const g = S.g;
+  if (S.phase === 'lies') {
+    if (S.submitted) return wait('Lie locked in!');
+    textSubmit('lie', 'go', (text) => ({ type:'lie', text }));
+    return `${timerHtml()}<div class="prompt">${blank(g.prompt)}</div>${field('lie', 'Type a convincing fake answer', 40)}${errHtml()}<button id="go">SUBMIT LIE</button>`;
+  }
+  if (S.phase === 'picks') {
+    if (S.submitted) return wait('Choice locked in!');
+    return `${timerHtml()}<div class="prompt">${blank(g.prompt)}</div>` +
+      optionButtons(g.choices.map((c, i) => ({ v:String(i), label:c.text, disabled:c.mine })), (v) => act({ type:'pick', idx:Number(v) })) + errHtml();
+  }
+  if (S.phase === 'reveal') {
+    const d = g.delta || 0;
+    return `<div class="big ${d ? 'pos' : 'zero'}">${d ? '+' + d : '+0'}</div><div class="prompt">${d ? 'Nice one!' : 'No points this round.'}</div><div>Eyes on the big screen.</div>`;
+  }
+  return finalRank();
+}
+function finalRank() {
+  const sorted = S.players.slice().sort((a, b) => b.score - a.score);
+  const rank = sorted.findIndex((p) => p.id === pid) + 1;
+  return `<div class="big">#${rank}</div><div class="prompt">${rank === 1 ? 'You win!' : 'Good game!'}</div><div>${S.me.score} points</div>`;
+}
+
+/* ---------- Spin Cycle ---------- */
+function spinScreen() {
+  const g = S.g;
+  if (S.phase === 'answer') {
+    if (S.submitted) return wait('Answer locked in!');
+    textSubmit('ans', 'go', (text) => ({ type:'answer', text }));
+    return `${timerHtml()}<div class="small">Give a short, funny answer. Others will twist it!</div><div class="prompt">${esc(g.prompt)}</div>
+      ${field('ans', 'Your answer', 60)}${errHtml()}<button id="go">SUBMIT</button>`;
+  }
+  if (S.phase === 'spin') {
+    if (S.submitted) return wait('Headlines locked in!');
+    let html = `${timerHtml()}<div class="small">Someone answered a prompt. You can't see the question. Write a headline that gives their answer a new context!</div>`;
+    for (const t of g.tasks) {
+      html += `<div class="card"><div class="angle">${esc(t.angle)}</div><div class="quote">"${esc(t.answer)}"</div>`;
+      if (t.text) html += `<div class="locked">Your headline: ${esc(t.text)}</div>`;
+      else {
+        html += `${field('sp' + t.slot, 'Your headline', 70)}<button id="b${t.slot}">SUBMIT HEADLINE</button>`;
+        textSubmit('sp' + t.slot, 'b' + t.slot, (text) => ({ type:'spin', slot:t.slot, text }));
+      }
+      html += '</div>';
+    }
+    return html + errHtml();
+  }
+  if (S.phase === 'vote') {
+    if (g.framer) return wait('You wrote one of these!', 'Sit tight and let the others decide.');
+    if (S.submitted) return wait('Vote locked in!');
+    return `${timerHtml()}<div class="card"><div class="angle">${esc(g.angle)}</div><div class="quote">"${esc(g.answer)}"</div></div>
+      <div class="small">Which headline does it best?</div>` +
+      optionButtons(g.options.map((o, i) => ({ v:String(i), label:o.text })), (v) => act({ type:'vote', idx:Number(v) })) + errHtml();
+  }
+  if (S.phase === 'result') return `<div class="prompt">Eyes on the big screen!</div><div>${S.me.score} points</div>`;
+  return finalRank();
+}
+
+/* ---------- Fangs & Flirts ---------- */
+function roleCard(g) {
+  const m = g.me.role === 'monster';
+  return `<div class="card"><div class="small">Your secret role</div>
+    <div class="role ${g.me.role}">${m ? 'You are a ' + esc(g.me.type).toUpperCase() : 'You are a HUMAN'}</div>
+    ${m ? `<div>${g.mates && g.mates.length ? 'Your fellow monster' + (g.mates.length > 1 ? 's' : '') + ': <b>' + esc(g.mates.join(', ')) + '</b>.' : 'You are the only monster.'} Blend in and stay hidden.</div>`
+        : '<div>Find the other humans, stay safe, and unmask the monsters.</div>'}</div>`;
+}
+function monsterScreen() {
+  const g = S.g, ph = S.phase;
+  if (ph === 'final') {
+    const won = g.winner === (g.me.role === 'monster' ? 'monsters' : 'humans');
+    return `<div class="big">${won ? 'YOU WIN!' : 'YOU LOSE'}</div><div class="prompt">${g.winner === 'humans' ? 'The humans' : 'The monsters'} won.</div>${roleCard(g)}`;
+  }
+  if (ph === 'roles') {
+    if (S.submitted) return `${roleCard(g)}<div>Waiting for the others...</div>`;
+    after.push(() => { $('ok').onclick = () => act({ type:'ready' }); });
+    return `${timerHtml()}${roleCard(g)}<button id="ok">GOT IT</button>`;
+  }
+  if (!g.me.alive && ph !== 'banish' && !(ph === 'night' && g.eatenTonight)) {
+    return wait("You're out!", 'Watch the big screen. Your role: ' + (g.me.role === 'monster' ? esc(g.me.type) : 'Human'));
+  }
+  if (ph === 'mingle') return chatScreen(g);
+  if (ph === 'dates') {
+    if (S.submitted) { const t = g.targets.find((x) => x.id === g.date); return wait('Date locked in!', t ? 'You picked ' + esc(t.name) + '.' : ''); }
+    const tip = g.me.role === 'monster'
+      ? 'Whoever you date gets eaten, unless they are safely paired with another human. Matching with a fellow monster looks innocent.'
+      : 'If you and a fellow human pick each other, you are safe tonight. Dating a monster is dangerous!';
+    return `${timerHtml()}<div class="prompt">Who is your date tonight?</div><div class="small">${tip}</div>` +
+      optionButtons(g.targets.map((t) => ({ v:t.id, label:t.name })), (v) => act({ type:'date', to:v })) + errHtml();
+  }
+  if (ph === 'night') {
+    if (g.eatenTonight) return `<div class="big">GULP!</div><div class="prompt">You were eaten. You're out.</div>`;
+    const m = g.match ? `You matched with <b>${esc(g.match)}</b>. You survived the night with them.` : 'No match tonight.';
+    return `<div class="prompt">You survived the night.</div><div>${m}</div><div class="small">${g.eaten.length ? 'Eaten: ' + esc(g.eaten.join(', ')) : 'Nobody was eaten.'}</div>`;
+  }
+  if (ph === 'vote') {
+    if (S.submitted) return wait('Vote locked in!');
+    return `${timerHtml()}<div class="prompt">Who do you think is a monster?</div>` +
+      optionButtons(g.targets.map((t) => ({ v:t.id, label:t.name })).concat([{ v:'skip', label:'Skip (no vote)' }]), (v) => act({ type:'vote', to:v })) + errHtml();
+  }
+  if (ph === 'banish') {
+    const b = g.banish;
+    return `<div class="prompt">${b.out ? esc(b.out.name) + ' was banished!' : 'No one was banished.'}</div>` +
+      (b.out ? `<div>They were ${b.out.role === 'monster' ? 'a ' + esc(b.out.type) : 'a human'}.</div>` : '') + '<div class="small">Look at the big screen.</div>';
+  }
+  return '';
+}
+function chatScreen(g) {
+  if (!g.targets.find((t) => t.id === sel)) sel = null;
+  const pills = g.targets.map((t) => {
+    const n = g.msgs.filter((m) => m.with === t.id).length;
+    return `<button data-id="${t.id}" class="${t.id === sel ? 'sel' : ''}">${esc(t.name)}${n ? ' (' + n + ')' : ''}</button>`;
+  }).join('');
+  if (sel) textSubmit('dm', 'send', (text) => ({ type:'dm', to:sel, text }));
+  after.push(() => {
+    document.querySelectorAll('.pills button').forEach((b) => (b.onclick = () => { sel = b.dataset.id; delete drafts.dm; render(); }));
+    const t = $('thread'); if (t) t.scrollTop = t.scrollHeight;
+    if (!S.submitted) $('fin').onclick = () => act({ type:'mingle_done' });
+  });
+  const thread = sel ? g.msgs.filter((m) => m.with === sel) : [];
+  const name = (g.targets.find((t) => t.id === sel) || {}).name;
+  return `${timerHtml()}<div class="small">Night ${g.night}. Choose someone to message privately.</div>
+    <div class="pills">${pills}</div>
+    ${sel ? `<div id="thread">${thread.length ? thread.map((m) => `<div class="msg ${m.dir}">${esc(m.text)}</div>`).join('') : '<div class="small">No messages with ' + esc(name) + ' yet.</div>'}</div>
+      ${field('dm', 'Message ' + name, 80)}<button id="send" ${g.sentLeft <= 0 ? 'disabled' : ''}>SEND (${g.sentLeft} left)</button>` : ''}
+    ${errHtml()}${S.submitted ? '<div class="small">Waiting for the others to finish...</div>' : '<button class="ghost" id="fin">I\'M DONE MINGLING</button>'}`;
+}
+
+/* ---------- render ---------- */
+function render() {
+  after = [];
+  const active = document.activeElement;
+  const focusId = active && active.id, caret = active && active.selectionStart;
+  let html;
+  const header = S.me ? `<div class="name">${esc(S.me.name)}${S.game === 'monster' ? '' : ' - ' + S.me.score + ' pts'}</div>` : '';
+  if (S.phase === 'lobby') {
+    const g = (S.games || []).find((x) => x.id === S.game);
+    html = `<div class="prompt">You're in!</div>${g ? `<div class="card"><b>${esc(g.name)}</b><br>${esc(g.blurb)}</div>` : ''}<div>Look at the big screen. The host will start when everyone has joined.</div>`;
+  } else {
+    html = ({ bluffsy:bluffsyScreen, spin:spinScreen, monster:monsterScreen })[S.game]();
+  }
+  $('view').innerHTML = header + html;
+  document.querySelectorAll('#view input[type=text]').forEach((inp) => {
+    if (drafts[inp.id] !== undefined) inp.value = drafts[inp.id];
+    inp.addEventListener('input', () => { drafts[inp.id] = inp.value; });
+  });
+  after.forEach((fn) => fn());
+  if (focusId) {
+    const el = $(focusId);
+    if (el && el.focus) { el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) {} }
+  }
+  clearInterval(tick);
+  if (S.deadline && $('timer')) {
+    const upd = () => { const t = $('timer'); if (t) t.textContent = Math.max(0, Math.ceil((S.deadline - Date.now()) / 1000)); };
+    upd(); tick = setInterval(upd, 250);
+  }
+}
+
+const saved = JSON.parse(sessionStorage.getItem('parlor') || 'null');
+if (saved) { code = saved.code; pid = saved.pid; connect(); } else showJoin();
+</script>
+</body>
+</html>

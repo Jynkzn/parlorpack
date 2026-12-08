@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parlor Pack - Host</title>
+<style>
+  :root { --bg:#1b1140; --bg2:#2d1b69; --accent:#ffd23f; --pink:#ff4f8b; --teal:#2ee6c5; --ink:#fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; font-family:"Trebuchet MS","Segoe UI",sans-serif; color:var(--ink);
+         background:radial-gradient(circle at 20% 10%, var(--bg2), var(--bg) 70%); display:flex; flex-direction:column; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:18px 36px; font-weight:bold; letter-spacing:.05em; }
+  header .logo { font-size:28px; color:var(--accent); transform:rotate(-2deg); }
+  header .room { font-size:20px; opacity:.85; }
+  main { flex:1; padding:10px 48px 40px; display:flex; flex-direction:column; align-items:center; text-align:center; }
+  h1 { font-size:clamp(32px,5vw,64px); margin:10px 0; }
+  h2 { font-size:clamp(20px,2.8vw,38px); margin:8px 0 18px; }
+  .code { font-size:clamp(80px,14vw,200px); font-weight:900; letter-spacing:.12em; color:var(--accent); text-shadow:0 6px 0 var(--pink); margin:0; }
+  .players { display:flex; flex-wrap:wrap; gap:14px; justify-content:center; margin:18px 0; max-width:1100px; }
+  .chip { background:var(--pink); padding:12px 22px; border-radius:30px; font-size:24px; font-weight:bold; box-shadow:0 4px 0 #0005; animation:pop .25s ease-out; }
+  .chip.done { background:var(--teal); color:#073; }
+  .chip.out { background:#555; color:#aaa; text-decoration:line-through; }
+  @keyframes pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
+  button { font:inherit; font-size:26px; font-weight:bold; padding:14px 40px; border:0; border-radius:14px; cursor:pointer;
+           background:var(--accent); color:#2a1a00; box-shadow:0 6px 0 #b8901c; margin:18px 8px 0; }
+  button:active { transform:translateY(4px); box-shadow:0 2px 0 #b8901c; }
+  button.ghost { background:#ffffff22; color:#fff; box-shadow:none; font-size:18px; padding:8px 20px; }
+  button:disabled { opacity:.4; cursor:default; }
+  .bar { margin-top:auto; padding-top:30px; }
+  .prompt { font-size:clamp(28px,4.4vw,60px); font-weight:900; max-width:1100px; line-height:1.2; margin:20px 0; }
+  .prompt .blank { color:var(--accent); border-bottom:6px solid var(--accent); padding:0 20px; }
+  .quote { font-size:clamp(30px,4.6vw,64px); font-weight:900; max-width:1100px; line-height:1.2; margin:14px 0; color:var(--accent); }
+  .quote small { display:block; font-size:22px; color:#fff; opacity:.8; font-weight:normal; }
+  .angle { display:inline-block; background:var(--pink); padding:10px 26px; border-radius:12px; font-size:clamp(20px,2.4vw,32px); font-weight:bold; transform:rotate(-1deg); }
+  .timer { font-size:60px; font-weight:900; color:var(--teal); }
+  .timer.low { color:var(--pink); animation:pulse .6s infinite alternate; }
+  @keyframes pulse { to { transform:scale(1.15); } }
+  .choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; width:100%; max-width:1200px; margin-top:12px; }
+  .choice { background:#ffffff1a; border:3px solid #ffffff33; border-radius:18px; padding:20px; font-size:clamp(22px,2.6vw,36px); font-weight:bold; }
+  .choice.truth, .choice.win { background:#2ee6c533; border-color:var(--teal); }
+  .choice .who { font-size:18px; font-weight:normal; margin-top:10px; opacity:.9; }
+  .tag { display:inline-block; background:var(--teal); color:#063; border-radius:8px; padding:2px 10px; font-size:16px; margin-bottom:6px; }
+  .tag.lie { background:var(--pink); color:#fff; }
+  .board { width:100%; max-width:800px; margin-top:20px; }
+  .row { display:flex; justify-content:space-between; gap:20px; font-size:30px; font-weight:bold; background:#ffffff18; border-radius:14px; padding:12px 26px; margin:8px 0; }
+  .row.first { background:var(--accent); color:#2a1a00; font-size:40px; }
+  .row.bad { background:#ff4f8b55; }
+  .row.dead { opacity:.55; }
+  .row small { font-size:20px; font-weight:normal; opacity:.85; }
+  .hint { opacity:.75; font-size:20px; margin-top:8px; }
+  .games { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; width:100%; max-width:1000px; margin:10px 0; }
+  .game { background:#ffffff14; border:3px solid #ffffff2a; border-radius:18px; padding:16px; cursor:pointer; display:flex; flex-direction:column; gap:6px; }
+  .game b { font-size:26px; color:var(--accent); }
+  .game span { font-size:17px; opacity:.9; }
+  .game small { opacity:.6; }
+  .game.sel { border-color:var(--accent); background:#ffd23f26; transform:scale(1.03); }
+</style>
+</head>
+<body>
+<header><div class="logo">PARLOR PACK</div><div class="room" id="roomtag"></div></header>
+<main id="main"><h1>Setting up room...</h1></main>
+<script>
+let token = null, code = null, S = null, tick = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+async function api(body) {
+  const r = await fetch('/api/act', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ code, token, ...body }) });
+  const j = await r.json();
+  if (j.error) alert(j.error);
+}
+
+async function init() {
+  const r = await fetch('/api/create', { method:'POST' });
+  ({ code, token } = await r.json());
+  $('roomtag').textContent = 'ROOM ' + code;
+  const es = new EventSource('/api/events/' + code + '/host');
+  es.onmessage = (e) => { S = JSON.parse(e.data); render(); };
+}
+
+/* ---------- shared pieces ---------- */
+const blank = (p) => esc(p).replace('___', '<span class="blank">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>');
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+function chips() {
+  return '<div class="players">' + S.players.map((p) => {
+    const out = p.alive === false;
+    return `<div class="chip ${p.done && !out ? 'done' : ''} ${out ? 'out' : ''}">${esc(p.name)}</div>`;
+  }).join('') + '</div>';
+}
+function board() {
+  const sorted = S.players.slice().sort((a, b) => b.score - a.score);
+  return '<div class="board">' + sorted.map((p, i) =>
+    `<div class="row ${i === 0 && S.phase === 'final' ? 'first' : ''}"><span>${i + 1}. ${esc(p.name)}</span><span>${p.score}</span></div>`).join('') + '</div>';
+}
+const timerHtml = () => (S.deadline ? '<div class="timer" id="timer"></div>' : '');
+const bar = () => `<div class="bar">${S.deadline ? '<button class="ghost" id="skip">Skip timer</button>' : ''}<button class="ghost" id="menu">End game</button></div>`;
+const finalButtons = () => '<div><button id="again">PLAY AGAIN</button><button class="ghost" id="tomenu">Back to menu</button></div>';
+function winnerTitle() {
+  const w = S.players.slice().sort((a, b) => b.score - a.score)[0];
+  return w ? esc(w.name) + ' wins!' : 'Game over';
+}
+
+/* ---------- lobby ---------- */
+function lobby() {
+  const sel = S.games.find((g) => g.id === S.game), n = S.players.length;
+  return `<h2>Go to <b>${esc(location.host)}/play</b> on your phone and enter</h2>
+    <div class="code">${esc(S.code)}</div>
+    ${chips()}
+    <div class="games">${S.games.map((g) => `<div class="game ${g.id === S.game ? 'sel' : ''}" data-g="${g.id}"><b>${esc(g.name)}</b><span>${esc(g.blurb)}</span><small>${g.min}-8 players</small></div>`).join('')}</div>
+    <div class="hint">${plural(n, 'player')} joined${n < sel.min ? ' - ' + esc(sel.name) + ' needs at least ' + sel.min : ''}</div>
+    <button id="start" ${n < sel.min ? 'disabled' : ''}>START ${esc(sel.name.toUpperCase())}</button>`;
+}
+
+/* ---------- Bluffsy ---------- */
+function bluffsyHost() {
+  const g = S.g, round = `Round ${g.round} of ${g.total}` + (g.multiplier > 1 ? '  -  DOUBLE POINTS!' : '');
+  if (S.phase === 'lies') return `<div class="hint">${round}</div>${timerHtml()}<div class="prompt">${blank(g.prompt)}</div>
+    <h2>Write a fake answer on your phone!</h2>${chips()}${bar()}`;
+  if (S.phase === 'picks') return `<div class="hint">${round}</div>${timerHtml()}<div class="prompt">${blank(g.prompt)}</div>
+    <h2>Which one is the TRUTH?</h2>
+    <div class="choices">${g.choices.map((c) => `<div class="choice">${esc(c.text)}</div>`).join('')}</div>${chips()}${bar()}`;
+  if (S.phase === 'reveal') return `<div class="hint">${round}</div><div class="prompt">${blank(g.prompt)}</div>
+    <div class="choices">${g.reveal.map((c) => `
+      <div class="choice ${c.truth ? 'truth' : ''}"><span class="tag ${c.truth ? '' : 'lie'}">${c.truth ? 'THE TRUTH' : 'LIE'}</span><br>${esc(c.text)}
+        <div class="who">${c.truth ? '' : 'Written by ' + esc(c.authors.join(' & ')) + '<br>'}${c.pickers.length ? 'Picked by ' + esc(c.pickers.join(', ')) : 'Nobody picked this'}</div></div>`).join('')}</div>
+    ${board()}<button id="next">${g.round >= g.total ? 'FINAL SCORES' : 'NEXT QUESTION'}</button>${bar()}`;
+  return `<h1>${winnerTitle()}</h1>${board()}${finalButtons()}`;
+}
+
+/* ---------- Spin Cycle ---------- */
+function spinHost() {
+  const g = S.g;
+  if (S.phase === 'answer') return `${timerHtml()}<h1>Answer your prompt!</h1><h2>Check your phone. Short and punchy works best.</h2>${chips()}${bar()}`;
+  if (S.phase === 'spin') return `${timerHtml()}<h1>Time to spin!</h1><h2>Write headlines that twist other players' answers.</h2>${chips()}${bar()}`;
+  if (S.phase === 'vote') return `<div class="hint">Matchup ${g.match} of ${g.of}</div>${timerHtml()}
+    <div class="angle">${esc(g.angle)}</div><div class="quote">"${esc(g.answer)}"</div>
+    <div class="choices">${g.options.map((o, i) => `<div class="choice"><span class="tag">${'AB'[i]}</span><br>${esc(o.text)}</div>`).join('')}</div>
+    <h2>Which headline does it best? Vote on your phone!</h2>${chips()}${bar()}`;
+  if (S.phase === 'result') {
+    const r = g.result;
+    return `<div class="hint">Matchup ${g.match} of ${g.of}</div><div class="hint">The prompt was: ${esc(r.prompt)}</div>
+      <div class="quote">"${esc(r.answer)}"<small>by ${esc(r.author)}</small></div>
+      <div class="choices">${r.options.map((o) => `<div class="choice ${o.votes && o.votes === Math.max(...r.options.map((x) => x.votes)) ? 'win' : ''}">${esc(o.text)}
+        <div class="who">${esc(o.name)} - ${plural(o.votes, 'vote')}${o.points ? ' - <b>+' + o.points + '</b>' : ''}</div></div>`).join('')}</div>
+      ${r.unanimous ? '<h2>Unanimous! Bonus points!</h2>' : ''}${board()}${bar()}`;
+  }
+  return `<h1>${winnerTitle()}</h1>${board()}${finalButtons()}`;
+}
+
+/* ---------- Fangs & Flirts ---------- */
+function monsterHost() {
+  const g = S.g;
+  if (S.phase === 'roles') return `${timerHtml()}<h1>Check your phone</h1>
+    <h2>Everyone has a secret role. ${plural(g.monsters, 'monster')} ${g.monsters === 1 ? 'is' : 'are'} hiding among ${S.players.length} players.</h2>${chips()}${bar()}`;
+  if (S.phase === 'mingle') return `<div class="hint">Night ${g.night} - ${g.alive} players left</div>${timerHtml()}<h1>Mingle!</h1>
+    <h2>Send private messages. Who can you trust? Tap "done" on your phone when finished.</h2>${chips()}${bar()}`;
+  if (S.phase === 'dates') return `<div class="hint">Night ${g.night}</div>${timerHtml()}<h1>Pick your date!</h1>
+    <h2>Choose carefully. Dates are secret until the sun comes up.</h2>${chips()}${bar()}`;
+  if (S.phase === 'night') return `<div class="hint">Night ${g.night} - morning report</div>
+    <h1>${g.eaten.length ? (g.eaten.length === 1 ? 'Someone was eaten!' : 'Some were eaten!') : 'Everyone survived the night.'}</h1>
+    ${g.eaten.map((n) => `<div class="row bad board"><span>${esc(n)}</span><span>was eaten</span></div>`).join('')}
+    <div class="hint">${g.alive} players remain</div>${chips()}
+    <button id="next">TIME TO VOTE</button>${bar()}`;
+  if (S.phase === 'vote') return `${timerHtml()}<h1>Who is the monster?</h1>
+    <h2>Argue it out, then vote to banish someone on your phone.</h2>${chips()}${bar()}`;
+  if (S.phase === 'banish') {
+    const b = g.banish;
+    return `<h1>${b.out ? esc(b.out.name) + ' was banished!' : 'No one was banished.'}</h1>
+      ${b.out ? `<h2>They were ${b.out.role === 'monster' ? 'a ' + esc(b.out.type) + ' (a monster!)' : 'just a human...'}</h2>` : '<h2>The vote was tied or skipped.</h2>'}
+      <div class="board">${b.rows.map((r) => `<div class="row"><span>${esc(r.name)}</span><span><small>${esc(r.voters.join(', '))}</small> ${r.votes}</span></div>`).join('')}</div>
+      <button id="next">CONTINUE</button>${bar()}`;
+  }
+  return `<h1>${g.winner === 'humans' ? 'THE HUMANS WIN!' : 'THE MONSTERS WIN!'}</h1>
+    <div class="board">${g.roles.map((r) => `<div class="row ${r.alive ? '' : 'dead'}"><span>${esc(r.name)}</span><span>${r.role === 'monster' ? esc(r.type) : 'Human'} <small>${r.alive ? 'survived' : 'out'}</small></span></div>`).join('')}</div>
+    ${finalButtons()}`;
+}
+
+/* ---------- render ---------- */
+function render() {
+  const html = S.phase === 'lobby' ? lobby() : ({ bluffsy: bluffsyHost, spin: spinHost, monster: monsterHost })[S.game]();
+  $('main').innerHTML = html;
+  const click = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+  click('start', () => api({ type:'start' }));
+  click('skip', () => api({ type:'skip' }));
+  click('next', () => api({ type:'next' }));
+  click('again', () => api({ type:'start' }));
+  click('tomenu', () => api({ type:'lobby' }));
+  click('menu', () => { if (confirm('End this game and return to the menu?')) api({ type:'lobby' }); });
+  document.querySelectorAll('.game').forEach((el) => (el.onclick = () => api({ type:'game', game:el.dataset.g })));
+  clearInterval(tick);
+  if (S.deadline) {
+    const upd = () => {
+      const s = Math.max(0, Math.ceil((S.deadline - Date.now()) / 1000));
+      const t = $('timer'); if (!t) return;
+      t.textContent = s; t.classList.toggle('low', s <= 10);
+    };
+    upd(); tick = setInterval(upd, 250);
+  }
+}
+init();
+</script>
+</body>
+</html>
